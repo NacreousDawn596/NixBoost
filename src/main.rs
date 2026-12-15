@@ -541,13 +541,52 @@ async fn install_packages(
                             || target.starts_with("git+")
                             || target.starts_with("path:")
                             || target.starts_with("flake:")
-                            || target.starts_with('/');
+                            || target.starts_with('/')
+                            || target.starts_with("./")
+                            || target.starts_with("../")
+                            || target.starts_with("https://")
+                            || target.starts_with("http://");
                         if explicit_ref {
                             output.error(&format!("Failed to install {}: {}", target, error));
                         } else {
                             output.warn(&format!("{} not found in nixpkgs, checking NUR...", target));
                             if let Err(nur_error) = nur.install(target).await {
-                                output.error(&format!("Failed to install {} from NUR: {}", target, nur_error));
+                                output.warn(&format!("{} not found in NUR: {}", target, nur_error));
+                                output.info("Searching GitHub for possible source repositories...");
+                                match GitHubClient::new() {
+                                    Ok(github) => match github.search_repositories(target, 5).await {
+                                        Ok(repositories) if repositories.is_empty() => {
+                                            output.warn("No matching GitHub repositories found.");
+                                        }
+                                        Ok(repositories) => {
+                                            output.info("Possible GitHub projects (verify that the repository provides a flake):");
+                                            for repository in repositories {
+                                                println!(
+                                                    "  {} {}  {} ★",
+                                                    style("↳").cyan(),
+                                                    style(&repository.full_name).bold(),
+                                                    repository.stargazers_count
+                                                );
+                                                if let Some(description) = repository.description.as_deref() {
+                                                    if !description.trim().is_empty() {
+                                                        println!("     {}", description.trim());
+                                                    }
+                                                }
+                                                println!("     {}", repository.html_url);
+                                                println!(
+                                                    "     Try: nixboost github install {} --attribute <flake-output>",
+                                                    repository.full_name
+                                                );
+                                            }
+                                        }
+                                        Err(github_error) => {
+                                            output.warn(&format!("GitHub search failed: {}", github_error));
+                                        }
+                                    },
+                                    Err(github_error) => {
+                                        output.warn(&format!("Could not initialize GitHub search: {}", github_error));
+                                    }
+                                }
                             }
                         }
                     }
