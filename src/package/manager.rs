@@ -354,8 +354,6 @@ fn apply_eval_options(command: &mut Command) {
     }
 }
 
-/// Detect the system architecture using Nix}
-
 /// Detect the system architecture using Nix
 fn detect_system_arch() -> Result<String> {
     let output = std::process::Command::new("nix")
