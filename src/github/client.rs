@@ -78,7 +78,8 @@ impl GitHubClient {
         let bounded_limit = limit.clamp(1, 100);
         let search_query = query.to_string();
         let per_page = bounded_limit.to_string();
-        let mut request = self.client
+        let mut request = self
+            .client
             .get(GITHUB_SEARCH_URL)
             .header("Accept", "application/vnd.github+json")
             .query(&[
@@ -155,9 +156,10 @@ impl GitHubClient {
             if parts.len() != 2 || parts.iter().any(|part| part.is_empty()) {
                 bail!("Expected OWNER/REPO, a GitHub URL, or an explicit Nix flake reference");
             }
-            if parts.iter().any(|part| {
-                part.contains(':') || part.contains('#') || part.contains('?')
-            }) {
+            if parts
+                .iter()
+                .any(|part| part.contains(':') || part.contains('#') || part.contains('?'))
+            {
                 bail!("Invalid GitHub repository name: {}", target);
             }
             format!("github:{}/{}", parts[0], parts[1])
@@ -188,7 +190,8 @@ mod tests {
             GitHubClient::flake_ref(
                 "https://github.com/owner/repo.git",
                 Some("packages.x86_64-linux.default")
-            ).unwrap(),
+            )
+            .unwrap(),
             "github:owner/repo#packages.x86_64-linux.default"
         );
     }
