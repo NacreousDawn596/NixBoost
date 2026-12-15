@@ -69,7 +69,9 @@ The Rust workflow runs:
 
 The formatting gate is scoped because older files in the repository have pre-existing rustfmt differences. Format the files you touch rather than introducing a broad formatting-only diff.
 
-The documentation workflow builds the MkDocs site with strict mode on pull requests. Changes merged to `master` are deployed to GitHub Pages when the repository's Pages publishing source is configured to **GitHub Actions**.
+The documentation workflow builds the MkDocs site with strict mode on pull requests. Changes merged to `master` are deployed to GitHub Pages.
+
+Before the first deployment, enable the Pages workflow source once in the repository settings: **Settings → Pages → Build and deployment → Source → GitHub Actions**. This is a GitHub repository setting, separate from the workflow file. See [GitHub's publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## Documentation development
 
