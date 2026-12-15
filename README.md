@@ -1,326 +1,146 @@
-# nixboost 🚀
+# NixBoost
 
-**nixboost** is a fast, improved frontend for managing packages on **NixOS**.
-It makes searching and installing packages from **nixpkgs** and **NUR** feel instant, predictable, and actually enjoyable.
+**A Rust-powered command-line frontend for Nix and NixOS.**
 
-Think *pacman UX*, but for NixOS — without breaking purity :3
+NixBoost brings a familiar, package-manager-style workflow to Nix: search packages, install and remove profile entries, explore NUR and GitHub projects, and manage common system tasks without replacing the Nix tools underneath.
 
----
+<p align="left">
+  <a href="https://nacreousdawn596.github.io/nixboost/"><strong>Documentation</strong></a>
+  ·
+  <a href="https://github.com/NacreousDawn596/NixBoost/releases"><strong>Releases</strong></a>
+  ·
+  <a href="https://github.com/NacreousDawn596/NixBoost/issues"><strong>Issues</strong></a>
+</p>
 
-## 🤔 Why NixBoost?
-
-### The Problem with Raw Nix Commands
-
-- `nix search` is slow and doesn't cache results 🐢
-- `nix profile install` gives cryptic errors 😵
-- No unified way to search nixpkgs AND NUR together
-- Managing generations requires remembering multiple commands
-- No progress feedback during long operations
-
-### ✨ The NixBoost Solution
-
-| Feature | Raw Nix | NixBoost |
-|---------|---------|----------|
-| Search speed | 2-5 seconds | **<100ms** (cached) ⚡ |
-| NUR integration | Manual | **Automatic fallback** 🔄 |
-| Batch install | Sequential | **Parallel** 🚀 |
-| Progress feedback | None | **Real-time spinners** 🌀 |
-| Error messages | Cryptic | **Human-readable + suggestions** 💡 |
-| Configuration | None | **TOML config file** ⚙️ |
-| Caching | None | **SQLite + LRU memory cache** 🗄️ |
+[![CI](https://github.com/NacreousDawn596/NixBoost/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/NacreousDawn596/NixBoost/actions/workflows/ci.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/language-Rust-orange.svg)](https://www.rust-lang.org/)
 
 ---
 
-## ✨ Features
+## Overview
 
-### ⚡ Performance
+NixBoost is a frontend around the existing Nix command-line tools. Package installation and removal are still performed by Nix; NixBoost adds source discovery, consistent commands, caching, clearer output, and system utilities.
 
-- **Intelligent Caching** - SQLite disk cache + LRU memory cache for sub-100ms responses
-- **Parallel Search** - Multi-core fuzzy search with rayon
-- **Batch Operations** - Install multiple packages in a single transaction
-- **Connection Pooling** - HTTP/2 with automatic retry and exponential backoff
+### What it includes
 
-### 📦 Package Management
+- **Package discovery:** search nixpkgs, query the Nix User Repository (NUR), or search GitHub repositories.
+- **Source-aware installation:** install nixpkgs packages, NUR packages, or explicit flake installables.
+- **Fallback discovery:** when a plain package name cannot be installed from nixpkgs or NUR, NixBoost can show GitHub candidates. It does not silently install an arbitrary repository.
+- **Nix policy controls:** opt in to unfree packages or impure evaluation per command, or configure those policies persistently.
+- **Profile management:** install, remove, and list user-profile packages.
+- **System utilities:** inspect generations, preview garbage collection, run health checks, and inspect store usage.
+- **CLI ergonomics:** dry runs, confirmations, human/JSON/plain output modes, cache controls, and shell completions.
 
-- **Unified Search** - Search nixpkgs and NUR from one command
-- **Smart Fallback** - If a package isn't in nixpkgs, automatically check NUR
-- **Fuzzy Matching** - Find packages even with typos ("firefx" finds "firefox")
-- **Dry Run Mode** - Preview what would happen without making changes
-- **JSON Output** - Machine-readable output for scripting
+NixBoost is not a replacement for NixOS declarative configuration. For packages that should be part of a system configuration, continue to manage them through your NixOS configuration and rebuild your system.
 
-### 🛠️ System Utilities
+## Installation
 
-- **Health Checks** - Verify systemd services, Nix store integrity, daemon status
-- **Smart Garbage Collection** - Preview space savings before cleaning
-- **Generation Management** - List, diff, and rollback generations
-- **NixOS News** - Stay updated with the latest blog posts
+### Install from the flake
 
-### 🧑‍💻 Developer Experience
-
-- **TOML Configuration** - Customize behavior via `~/.config/nixboost/config.toml`
-- **Shell Completions** - Tab completion for bash, zsh, fish, PowerShell, elvish
-- **Structured Errors** - Error codes and recovery suggestions
-- **Verbose/Quiet Modes** - Control output verbosity
-
----
-
-## 📦 Installation
-
-### Recommended (Flake-based)
+With Nix flakes and the `nix-command` experimental feature enabled:
 
 ```bash
-nix profile install github:NacreousDawn596/nixboost
+nix profile install github:NacreousDawn596/NixBoost
 ```
 
-> Reproducible, rebuild-safe, zero `/usr/local` crimes. 😇
+This installs NixBoost into the current user's Nix profile.
 
-### From Source
+### Build from source
+
+Requirements: a Rust stable toolchain, Cargo, `pkg-config`, and OpenSSL development files.
 
 ```bash
-git clone https://github.com/NacreousDawn596/nixboost
-cd nixboost
+git clone https://github.com/NacreousDawn596/NixBoost.git
+cd NixBoost
+
+# Optional: enter the repository's Nix development shell
 nix-shell
-cargo build --release
+
+cargo build --release --locked
 ./target/release/nixboost --version
 ```
 
----
-
-## 🧑‍💻 Usage
-
-### Package Management
+To run the test suite:
 
 ```bash
-nixboost -S <pkg>           # Install package (checks nixpkgs, then NUR)
-nixboost -S pkg1 pkg2 pkg3  # Install multiple packages (batch) 🚀
-nixboost -R <pkg>           # Remove package with confirmation
-nixboost -Ss <query>        # Search nixpkgs
-nixboost -A <query>         # Search NUR
-nixboost -l                 # List installed packages
+cargo test --locked
 ```
 
-### Package sources, flakes, and policy flags
+## Quick start
 
 ```bash
-# Search nixpkgs (legacy pacman-style syntax)
+# Search nixpkgs
 nixboost -Ss firefox
 
 # Search nixpkgs and NUR together
 nixboost -Ss --all-sources browser
 
-# Install a package from nixpkgs or NUR
-nixboost -S firefox
+# Install one or more packages into your user profile
+nixboost -S firefox git
 
-# Install directly from a flake (source is preserved)
-nixboost -S 'github:owner/repo#packages.x86_64-linux.myapp'
+# Search NUR directly
+nixboost -A some-package
 
-# Allow an unfree package for one command (also enables impure eval)
-nixboost --allow-unfree -S vscode
+# List and remove profile entries
+nixboost -l
+nixboost -R firefox
 
-# Evaluate a flake that reads environment variables or local mutable paths
-nixboost --impure -S 'github:owner/repo#my-package'
+# Preview a potentially destructive garbage collection
+nixboost --clean --dry-run
+```
 
-# Search GitHub for Nix projects and flakes
+### Install from GitHub
+
+```bash
+# Search GitHub repositories
 nixboost github search home-manager
 
-# Install a GitHub flake; --attr is optional
-nixboost github install owner/repo --attr packages.x86_64-linux.default
+# Install a repository's default flake output
+nixboost github install owner/repo
 
-# Temporary shell, run an app, or enter a dev shell
-nixboost nix shell ripgrep fd
-nixboost nix run nixpkgs#hello
-nixboost nix develop .
-nixboost nix flake-show github:owner/repo
-
-# Diagnostics
-nixboost nix doctor
+# Select a specific flake output
+nixboost github install owner/repo \
+  --attribute packages.x86_64-linux.default
 ```
 
-Policy flags are opt-in. `--allow-unfree` sets `NIXPKGS_ALLOW_UNFREE=1` and uses impure evaluation for that invocation. `--impure` is separate and enables impure flake evaluation without automatically allowing unfree software.
+A GitHub search result is a repository candidate, not proof that the repository exposes a usable flake output. Check the project's flake and choose the correct output attribute before installing.
 
-### 🆕 Existing v2.0 options
+### Unfree packages and impure evaluation
+
+Both policies are disabled by default.
 
 ```bash
-# Dry run - see what would happen
-nixboost -S firefox --dry-run
+# Permit nixpkgs packages marked unfree for this invocation
+nixboost --allow-unfree -S vscode
 
-# JSON output for scripting
-nixboost -Ss browser --output json
-
-# Skip confirmations
-nixboost -R firefox --yes
-
-# Verbose mode for debugging
-nixboost -S firefox --verbose
+# Enable impure evaluation for a flake
+nixboost --impure -S 'github:owner/repo#my-package'
 ```
 
-### 🛠️ System Utilities
+`--allow-unfree` also enables impure evaluation so Nixpkgs can read the unfree setting from the environment. See the [policy guide](https://nacreousdawn596.github.io/nixboost/configuration/#nix-evaluation-policy) before enabling either option.
 
-```bash
-nixboost --news             # Latest NixOS news 📰
-nixboost --history          # View generation history 📜
-nixboost --health           # System health check 🏥
-nixboost --clean            # Garbage collection 🧹
-nixboost --clean --dry-run  # Preview what would be cleaned
-```
+## Documentation
 
-### 🔄 Generation Management
+The full documentation is published at **[nacreousdawn596.github.io/nixboost](https://nacreousdawn596.github.io/nixboost/)**.
 
-```bash
-nixboost generation list              # List all generations
-nixboost generation diff 10 15        # Diff two generations
-nixboost generation rollback          # Rollback to previous
-nixboost generation rollback 10       # Rollback to specific generation
-nixboost generation delete --keep 5   # Keep only last 5 generations
-```
+| Guide | Contents |
+| --- | --- |
+| [Getting started](https://nacreousdawn596.github.io/nixboost/getting-started/) | Installation, requirements, first run |
+| [Usage guide](https://nacreousdawn596.github.io/nixboost/guide/) | Common package-management workflows |
+| [Command reference](https://nacreousdawn596.github.io/nixboost/commands/) | Flags, subcommands, examples |
+| [Package sources](https://nacreousdawn596.github.io/nixboost/package-sources/) | nixpkgs, NUR, GitHub, flakes |
+| [Configuration](https://nacreousdawn596.github.io/nixboost/configuration/) | TOML settings and environment variables |
+| [System operations](https://nacreousdawn596.github.io/nixboost/system-operations/) | Generations, garbage collection, health |
+| [Development](https://nacreousdawn596.github.io/nixboost/development/) | Architecture, build and test workflow |
+| [Troubleshooting](https://nacreousdawn596.github.io/nixboost/troubleshooting/) | Common problems and recovery steps |
 
-### 🗄️ Cache Management
+## Contributing
 
-```bash
-nixboost --cache-stats      # Show cache statistics
-nixboost cache clear        # Clear all cache
-nixboost cache prune        # Remove expired entries
-nixboost --no-cache -Ss vim # Search without using cache
-```
+Contributions are welcome. Before opening a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md) and the [contributor guide](https://nacreousdawn596.github.io/nixboost/contributing/).
 
-### ⚙️ Configuration
+In brief: keep Nix behavior explicit, preserve safe defaults, add tests for behavior changes, and explain user-facing changes in the documentation.
 
-```bash
-nixboost config show        # Display current config
-nixboost config init        # Generate default config file
-nixboost config edit        # Open config in $EDITOR
-nixboost config path        # Show config file location
-```
+## License
 
-### 🐚 Shell Completions
-
-```bash
-# Bash
-nixboost completions bash > ~/.local/share/bash-completion/completions/nixboost
-
-# Zsh
-nixboost completions zsh > ~/.zfunc/_nixboost
-
-# Fish
-nixboost completions fish > ~/.config/fish/completions/nixboost.fish
-```
-
----
-
-## ⚙️ Configuration
-
-NixBoost stores its configuration at `~/.config/nixboost/config.toml`:
-
-```toml
-[general]
-verbose = false
-check_updates = true
-
-[search]
-max_results = 50
-fuzzy = true
-fuzzy_threshold = 0.6
-
-[cache]
-enabled = true
-max_size_mb = 500
-package_ttl_secs = 3600
-search_ttl_secs = 300
-
-[network]
-timeout_secs = 30
-max_retries = 3
-
-[nix]
-# Keep both disabled by default. Enable only for commands that need them.
-allow_unfree = false
-impure = false
-
-[ui]
-colors = true
-progress = true
-unicode = true
-```
-
-### 🌍 Environment Variables
-
-- `NIXBOOST_VERBOSE` - Enable verbose output
-- `NIXBOOST_DEBUG` - Enable debug logging
-- `NIXBOOST_NO_COLORS` - Disable colored output
-- `NIXBOOST_NO_CACHE` - Disable caching
-- `NIXBOOST_TIMEOUT` - Set network timeout in seconds
-- `NIXBOOST_ALLOW_UNFREE=1` - Allow unfree nixpkgs packages
-- `NIXBOOST_IMPURE=1` - Enable impure flake evaluation
-- `GITHUB_TOKEN` - Optional token to raise GitHub API rate limits
-- `HTTP_PROXY` / `HTTPS_PROXY` - Configure proxy
-
----
-
-## ⚡ Why It's Fast
-
-1. **SQLite Caching** - Search results, package metadata, and NUR index are cached to disk with configurable TTL
-2. **LRU Memory Cache** - Hot data stays in RAM for sub-millisecond access
-3. **Parallel Processing** - Search uses all CPU cores via rayon
-4. **Batch Operations** - Multiple packages are installed in a single `nix profile install` call
-5. **Connection Reuse** - HTTP client pools connections and uses HTTP/2
-6. **Lazy Loading** - Modules are loaded on-demand, keeping startup time under 100ms
-
-### 📊 Benchmarks
-
-| Operation | Raw Nix | NixBoost | Speedup |
-|-----------|---------|----------|---------|
-| Search (cold) | 3.2s | 0.8s | **4x** 🚀 |
-| Search (cached) | 3.2s | 0.05s | **64x** ⚡ |
-| Install 5 packages | 45s | 12s | **3.7x** 🔥 |
-| List installed | 1.5s | 0.2s | **7.5x** 💨 |
-
----
-
-## 🏗️ Architecture
-
-```
-src/
-├── main.rs           # CLI orchestration
-├── core/             # Config, errors, domain types
-├── cli/              # Argument parsing, subcommands
-├── cache/            # SQLite + LRU caching
-├── search/           # Parallel fuzzy search
-├── package/          # Package operations
-├── nur/              # NUR integration
-├── system/           # Health, GC, generations
-├── network/          # HTTP with retry
-└── ui/               # Progress, output formatting
-```
-
-- **5,500+ lines** of production Rust 🦀
-- **54 unit tests** ✅
-- **10 modular components** 📦
-- **Zero unsafe code** 🔒
-
----
-
-## 🧠 Philosophy
-
-- **Fast feedback** - Never wait more than a second for common operations ⚡
-- **Minimal friction** - Sensible defaults, optional configuration
-- **No magic state** - Everything is reproducible and cacheable
-- **Nix-first** - Respects NixOS semantics, never fights the system
-- **Helpful errors** - Every error includes a suggestion for recovery 💡
-
-If it doesn't respect NixOS semantics, it doesn't belong here.
-
----
-
-## 🤝 Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
----
-
-## 📜 License
-
-**GPL-3.0**
-
-Copyright (C) 2025 nacreousdawn596, compiledkernel-idk and NixBoost contributors
-
-Built with too much caffeine ☕, exam pressure, zero sleep, and ❤️ for the NixOS community.
+NixBoost is distributed under the [GNU General Public License v3.0](LICENSE).
