@@ -62,8 +62,9 @@ impl GitHubClient {
         Ok(Self { client, token })
     }
 
-    /// Search public repositories. The query is deliberately biased toward
-    /// Nix projects while still allowing GitHub search qualifiers.
+    /// Search public repositories using the user's query verbatim. This deliberately
+    /// avoids appending a mandatory "nix" term: searching for an arbitrary project
+    /// (for example "twinfi") should not hide repositories without "nix" in metadata.
     pub async fn search_repositories(
         &self,
         query: &str,
@@ -75,7 +76,7 @@ impl GitHubClient {
         }
 
         let bounded_limit = limit.clamp(1, 100);
-        let search_query = format!("{} nix", query);
+        let search_query = query.to_string();
         let per_page = bounded_limit.to_string();
         let mut request = self.client
             .get(GITHUB_SEARCH_URL)

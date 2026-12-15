@@ -339,12 +339,21 @@ impl Config {
             self.cache.enabled = false;
         }
 
-        // NIXBOOST_ALLOW_UNFREE / NIXBOOST_IMPURE
-        if std::env::var("NIXBOOST_ALLOW_UNFREE").is_ok() {
-            self.nix.allow_unfree = true;
+        // NIXBOOST_ALLOW_UNFREE / NIXPKGS_ALLOW_UNFREE / NIXBOOST_IMPURE.
+        // Accept explicit boolean values instead of treating "0" as enabled.
+        if let Ok(value) = std::env::var("NIXBOOST_ALLOW_UNFREE")
+            .or_else(|_| std::env::var("NIXPKGS_ALLOW_UNFREE"))
+        {
+            self.nix.allow_unfree = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
         }
-        if std::env::var("NIXBOOST_IMPURE").is_ok() {
-            self.nix.impure = true;
+        if let Ok(value) = std::env::var("NIXBOOST_IMPURE") {
+            self.nix.impure = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
         }
         
         // NIXBOOST_TIMEOUT
