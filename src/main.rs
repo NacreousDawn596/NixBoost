@@ -43,6 +43,7 @@ mod system;
 mod network;
 mod ui;
 mod utils;
+mod github;
 
 use cli::{Cli, Commands, VERSION};
 use cli::args::OutputFormat;
@@ -53,6 +54,7 @@ use system::{HealthChecker, GarbageCollector, GenerationManager};
 use ui::output::Output;
 use ui::progress;
 use utils::{check_for_updates, perform_update, fetch_nixos_news};
+use github::client::GitHubClient;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -71,6 +73,19 @@ async fn main() -> Result<()> {
         }
     };
 
+    // Apply explicit Nix policy before spawning any Nix child process.
+    // Unfree access is opt-in and implies impure evaluation because flakes
+    // otherwise ignore environment-derived nixpkgs configuration.
+    let allow_unfree = cli.allow_unfree || config.nix.allow_unfree;
+    let impure = cli.impure || config.nix.impure || allow_unfree;
+    if allow_unfree {
+        std::env::set_var("NIXBOOST_ALLOW_UNFREE", "1");
+        std::env::set_var("NIXPKGS_ALLOW_UNFREE", "1");
+    }
+    if impure {
+        std::env::set_var("NIXBOOST_IMPURE", "1");
+    }
+
     // Initialize output formatter
     let output = Output::new(cli.output)
         .no_colors(!config.ui.colors || cli.output == OutputFormat::Plain);
@@ -82,7 +97,7 @@ async fn main() -> Result<()> {
 
     // Handle subcommands first
     if let Some(ref cmd) = cli.command {
-        return handle_subcommand(cmd, &output).await;
+        return handle_subcommand(cmd, &output, &cli).await;
     }
 
     // Handle utility flags
@@ -135,6 +150,20 @@ async fn main() -> Result<()> {
     // Handle list command
     if cli.list {
         return list_installed(&manager, &output).await;
+    }
+
+    // Handle the legacy -i / --info flag (the subcommand form remains available).
+    if cli.info {
+        let Some(package) = cli.targets.first() else {
+            output.error("Usage: nixboost -i <package>");
+            return Ok(());
+        };
+        if let Some(pkg) = manager.package_info(package).await? {
+            output.print_packages(&[pkg]);
+        } else {
+            output.error(&format!("Package '{}' not found", package));
+        }
+        return Ok(());
     }
 
     // Handle NUR operations
@@ -223,7 +252,7 @@ fn check_and_prompt_update(cli: &Cli) -> Result<()> {
 }
 
 /// Handle subcommands
-async fn handle_subcommand(cmd: &Commands, output: &Output) -> Result<()> {
+async fn handle_subcommand(cmd: &Commands, output: &Output, cli: &Cli) -> Result<()> {
     match cmd {
         Commands::Info { package } => {
             let manager = PackageManager::new()?;
@@ -352,6 +381,12 @@ async fn handle_subcommand(cmd: &Commands, output: &Output) -> Result<()> {
                 }
             }
         }
+        Commands::Github { action } => {
+            handle_github(action, output, cli).await?;
+        }
+        Commands::Nix { action } => {
+            handle_nix(action, output, cli).await?;
+        }
         Commands::Completions { shell } => {
             use clap::CommandFactory;
             let mut cmd = Cli::command();
@@ -386,10 +421,21 @@ async fn list_installed(manager: &PackageManager, output: &Output) -> Result<()>
     Ok(())
 }
 
-/// Search packages
+/// Search packages from nixpkgs, optionally including NUR results.
 async fn search_packages(manager: &PackageManager, cli: &Cli, output: &Output) -> Result<()> {
     let query = cli.targets.join(" ");
-    let results = manager.search(&query).await?;
+    let mut results = manager.search(&query).await?;
+
+    if cli.all_sources {
+        let mut nur = NurClient::new();
+        match nur.search(&query).await {
+            Ok(packages) => results.extend(packages.into_iter().map(Into::into)),
+            Err(error) => output.warn(&format!("NUR search unavailable: {}", error)),
+        }
+    }
+
+    results.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    results.dedup_by(|a, b| a.name == b.name && a.source == b.source);
 
     if results.is_empty() {
         println!("No matches found.");
@@ -489,11 +535,20 @@ async fn install_packages(
                     Ok(()) => {
                         output.success(&format!("Installed {}", target));
                     }
-                    Err(_) => {
-                        output.warn(&format!("{} not found in nixpkgs, checking NUR...", target));
-                        
-                        if let Err(e) = nur.install(target).await {
-                            output.error(&format!("Failed to install {}: {}", target, e));
+                    Err(error) => {
+                        let explicit_ref = target.contains('#')
+                            || target.starts_with("github:")
+                            || target.starts_with("git+")
+                            || target.starts_with("path:")
+                            || target.starts_with("flake:")
+                            || target.starts_with('/');
+                        if explicit_ref {
+                            output.error(&format!("Failed to install {}: {}", target, error));
+                        } else {
+                            output.warn(&format!("{} not found in nixpkgs, checking NUR...", target));
+                            if let Err(nur_error) = nur.install(target).await {
+                                output.error(&format!("Failed to install {} from NUR: {}", target, nur_error));
+                            }
                         }
                     }
                 }
@@ -502,6 +557,127 @@ async fn install_packages(
     }
 
     output.success("Operation finished");
+    Ok(())
+}
+
+/// Search repositories on GitHub and install flake references.
+async fn handle_github(
+    action: &cli::args::GithubAction,
+    output: &Output,
+    cli: &Cli,
+) -> Result<()> {
+    use cli::args::GithubAction;
+
+    match action {
+        GithubAction::Search { query, limit } => {
+            let query = query.join(" ");
+            let client = GitHubClient::new()?;
+            let repositories = client.search_repositories(&query, (*limit).clamp(1, 100)).await?;
+
+            if repositories.is_empty() {
+                output.warn("No GitHub repositories matched that query.");
+            } else {
+                for repository in repositories {
+                    println!(
+                        "{} {}  {} ★",
+                        style("::").cyan(),
+                        style(&repository.full_name).bold(),
+                        repository.stargazers_count
+                    );
+                    if let Some(description) = repository.description.as_deref() {
+                        if !description.trim().is_empty() {
+                            println!("   {}", description.trim());
+                        }
+                    }
+                    println!(
+                        "   {}  [{}]  updated {}",
+                        repository.html_url,
+                        repository.language.as_deref().unwrap_or("unknown"),
+                        repository.updated_at.get(..10).unwrap_or(&repository.updated_at)
+                    );
+                }
+            }
+        }
+        GithubAction::Install { repository, attribute } => {
+            let installable = GitHubClient::flake_ref(repository, attribute.as_deref())?;
+            if cli.dry_run {
+                output.info(&format!("Dry run: would install {}", installable));
+                return Ok(());
+            }
+
+            output.info(&format!("Installing GitHub flake {}...", installable));
+            let manager = PackageManager::new()?;
+            manager.install_refs(&[installable.clone()]).await?;
+            output.success(&format!("Installed {}", installable));
+        }
+    }
+
+    Ok(())
+}
+
+/// Run a small set of useful Nix commands while preserving the selected policy.
+async fn handle_nix(
+    action: &cli::args::NixAction,
+    output: &Output,
+    cli: &Cli,
+) -> Result<()> {
+    use cli::args::NixAction;
+
+    let mut args: Vec<String> = Vec::new();
+    let mut evaluation_command = true;
+
+    match action {
+        NixAction::Shell { installables } => {
+            args.push("shell".to_string());
+            args.extend(installables.iter().map(|item| PackageManager::to_installable(item)));
+        }
+        NixAction::Run { installable, args: app_args } => {
+            args.push("run".to_string());
+            args.push(PackageManager::to_installable(installable));
+            if !app_args.is_empty() {
+                args.push("--".to_string());
+                args.extend(app_args.clone());
+            }
+        }
+        NixAction::Develop { flake } => {
+            args.extend(["develop".to_string(), flake.clone()]);
+        }
+        NixAction::FlakeShow { flake } => {
+            args.extend(["flake".to_string(), "show".to_string(), flake.clone()]);
+        }
+        NixAction::Doctor => {
+            evaluation_command = false;
+            args.push("doctor".to_string());
+        }
+    }
+
+    if cli.dry_run {
+        output.info(&format!("Dry run: nix {}", args.join(" ")));
+        return Ok(());
+    }
+
+    run_nix_command(args, evaluation_command).await
+}
+
+/// Execute Nix without invoking a shell. The argument vector is passed directly
+/// to the child process, so package names and application arguments are not
+/// interpreted as shell code.
+async fn run_nix_command(mut args: Vec<String>, evaluation_command: bool) -> Result<()> {
+    if evaluation_command && std::env::var("NIXBOOST_IMPURE").as_deref() == Ok("1") {
+        // "nix flake show" has a two-word command path; other evaluation
+        // commands in this dispatcher have a one-word command path.
+        let index = if args.first().map(String::as_str) == Some("flake") { 2 } else { 1 };
+        args.insert(index.min(args.len()), "--impure".to_string());
+    }
+
+    let status = tokio::process::Command::new("nix")
+        .args(&args)
+        .status()
+        .await?;
+
+    if !status.success() {
+        anyhow::bail!("Nix command exited with status {}", status);
+    }
     Ok(())
 }
 

@@ -99,7 +99,46 @@ nixboost -A <query>         # Search NUR
 nixboost -l                 # List installed packages
 ```
 
-### 🆕 New in v2.0
+### Package sources, flakes, and policy flags
+
+```bash
+# Search nixpkgs (legacy pacman-style syntax)
+nixboost -Ss firefox
+
+# Search nixpkgs and NUR together
+nixboost -Ss --all-sources browser
+
+# Install a package from nixpkgs or NUR
+nixboost -S firefox
+
+# Install directly from a flake (source is preserved)
+nixboost -S 'github:owner/repo#packages.x86_64-linux.myapp'
+
+# Allow an unfree package for one command (also enables impure eval)
+nixboost --allow-unfree -S vscode
+
+# Evaluate a flake that reads environment variables or local mutable paths
+nixboost --impure -S 'github:owner/repo#my-package'
+
+# Search GitHub for Nix projects and flakes
+nixboost github search home-manager
+
+# Install a GitHub flake; --attr is optional
+nixboost github install owner/repo --attr packages.x86_64-linux.default
+
+# Temporary shell, run an app, or enter a dev shell
+nixboost nix shell ripgrep fd
+nixboost nix run nixpkgs#hello
+nixboost nix develop .
+nixboost nix flake-show github:owner/repo
+
+# Diagnostics
+nixboost nix doctor
+```
+
+Policy flags are opt-in. `--allow-unfree` sets `NIXPKGS_ALLOW_UNFREE=1` and uses impure evaluation for that invocation. `--impure` is separate and enables impure flake evaluation without automatically allowing unfree software.
+
+### 🆕 Existing v2.0 options
 
 ```bash
 # Dry run - see what would happen
@@ -192,6 +231,11 @@ search_ttl_secs = 300
 timeout_secs = 30
 max_retries = 3
 
+[nix]
+# Keep both disabled by default. Enable only for commands that need them.
+allow_unfree = false
+impure = false
+
 [ui]
 colors = true
 progress = true
@@ -205,6 +249,9 @@ unicode = true
 - `NIXBOOST_NO_COLORS` - Disable colored output
 - `NIXBOOST_NO_CACHE` - Disable caching
 - `NIXBOOST_TIMEOUT` - Set network timeout in seconds
+- `NIXBOOST_ALLOW_UNFREE=1` - Allow unfree nixpkgs packages
+- `NIXBOOST_IMPURE=1` - Enable impure flake evaluation
+- `GITHUB_TOKEN` - Optional token to raise GitHub API rate limits
 - `HTTP_PROXY` / `HTTPS_PROXY` - Configure proxy
 
 ---

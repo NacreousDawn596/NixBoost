@@ -1,24 +1,22 @@
-# nixboost Makefile
-
+# NixBoost build and install targets
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: all build install clean
+.PHONY: all build install clean test fmt
 
 all: build
 
 build:
-	@echo ":: building kdownload..."
-	@cd kdownload && cargo build --release --locked
-	@echo ":: building nixboost..."
-	@cargo build --release --locked
+	cargo build --release --locked
+
+test:
+	cargo test --locked
+
+fmt:
+	cargo fmt --all -- --check
 
 install: build
-	@echo ":: installing to $(BINDIR)..."
-	@install -Dm755 kdownload/target/release/kdownload $(DESTDIR)$(BINDIR)/kdownload
-	@install -Dm755 target/release/nixboost $(DESTDIR)$(BINDIR)/nixboost
-	@echo ":: installation complete."
+	install -Dm755 target/release/nixboost $(DESTDIR)$(BINDIR)/nixboost
 
 clean:
-	@cargo clean
-	@cd kdownload && cargo clean
+	cargo clean

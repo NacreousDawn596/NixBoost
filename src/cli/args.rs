@@ -69,12 +69,24 @@ pub struct Cli {
     #[arg(short = 'i', long)]
     pub info: bool,
 
-    /// Dry run - don't actually perform operations
-    #[arg(long)]
+    /// Dry run - don't actually perform operations (also applies to subcommands)
+    #[arg(long, global = true)]
     pub dry_run: bool,
 
+    /// Allow unfree Nixpkgs packages for this invocation
+    #[arg(long, global = true)]
+    pub allow_unfree: bool,
+
+    /// Allow impure flake evaluation for this invocation
+    #[arg(long, global = true)]
+    pub impure: bool,
+
+    /// Include NUR results alongside nixpkgs when searching with -Ss
+    #[arg(long)]
+    pub all_sources: bool,
+
     /// Don't ask for confirmation
-    #[arg(short = 'y', long)]
+    #[arg(short = 'y', long, global = true)]
     pub yes: bool,
 
     /// Be verbose (show debug info)
@@ -166,12 +178,75 @@ pub enum Commands {
         action: SystemAction,
     },
 
+    /// Search and install flake packages hosted on GitHub
+    Github {
+        #[command(subcommand)]
+        action: GithubAction,
+    },
+
+    /// Run common Nix commands with NixBoost's policy flags
+    Nix {
+        #[command(subcommand)]
+        action: NixAction,
+    },
+
     /// Generate shell completions
     Completions {
         /// Shell to generate completions for
         #[arg(value_enum)]
         shell: Shell,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum GithubAction {
+    /// Search GitHub repositories for Nix/NixOS projects and flakes
+    Search {
+        /// Search terms
+        #[arg(required = true)]
+        query: Vec<String>,
+        /// Maximum number of repositories (1-100)
+        #[arg(short, long, default_value = "10")]
+        limit: usize,
+    },
+    /// Install a GitHub flake (OWNER/REPO, github:OWNER/REPO, or URL)
+    Install {
+        /// Repository or flake reference
+        repository: String,
+        /// Optional flake output attribute, e.g. packages.x86_64-linux.myapp
+        #[arg(short, long)]
+        attribute: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NixAction {
+    /// Start a temporary shell with packages
+    Shell {
+        /// Packages or installable flake references
+        #[arg(required = true)]
+        installables: Vec<String>,
+    },
+    /// Run a package or app from a flake
+    Run {
+        /// Package or installable flake reference
+        installable: String,
+        /// Arguments passed to the application after --
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Enter a flake development shell
+    Develop {
+        /// Flake reference or local path
+        flake: String,
+    },
+    /// Show a flake's outputs
+    FlakeShow {
+        /// Flake reference or local path
+        flake: String,
+    },
+    /// Run Nix's built-in diagnostics
+    Doctor,
 }
 
 /// Generation subcommands
@@ -356,5 +431,22 @@ mod tests {
         let cli = Cli::parse_from(["nixboost", "-S", "--dry-run", "pkg"]);
         assert!(cli.dry_run);
         assert!(cli.is_read_only());
+    }
+
+    #[test]
+    fn test_unfree_and_impure_flags() {
+        let cli = Cli::parse_from(["nixboost", "--allow-unfree", "--impure", "-S", "vscode"]);
+        assert!(cli.allow_unfree);
+        assert!(cli.impure);
+        assert_eq!(cli.targets, vec!["vscode"]);
+    }
+
+    #[test]
+    fn test_github_search_subcommand() {
+        let cli = Cli::parse_from(["nixboost", "github", "search", "nix", "flake", "--limit", "5"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Github { action: GithubAction::Search { limit: 5, .. } })
+        ));
     }
 }

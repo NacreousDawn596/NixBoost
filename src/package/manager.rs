@@ -62,8 +62,17 @@ impl PackageManager {
 
     /// Search nixpkgs for packages
     pub async fn search(&self, query: &str) -> Result<Vec<Package>> {
-        // Check cache first
-        let cache_key = CacheKey::search(query);
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let allow_unfree = std::env::var("NIXBOOST_ALLOW_UNFREE").as_deref() == Ok("1")
+            || std::env::var("NIXPKGS_ALLOW_UNFREE").as_deref() == Ok("1");
+        let impure = std::env::var("NIXBOOST_IMPURE").as_deref() == Ok("1");
+        // Search visibility depends on policy; do not reuse pure results for unfree searches.
+        let policy_query = format!("{}|unfree={}|impure={}", query, allow_unfree, impure);
+        let cache_key = CacheKey::search(&policy_query);
         if let Some(ref cache) = self.cache {
             if let Some(cached) = cache.get::<Vec<Package>>(&cache_key) {
                 debug!("Search cache hit for '{}'", query);
@@ -73,17 +82,15 @@ impl PackageManager {
 
         debug!("Searching nixpkgs for '{}'", query);
         let legacy_prefix = format!("legacyPackages.{}.", self.arch);
-
-        let output = Command::new("nix")
-            .args(["search", "--json", "nixpkgs", query])
-            .output()
-            .await?;
+        let mut command = Command::new("nix");
+        command.args(["search", "--json"]);
+        apply_eval_options(&mut command);
+        let output = command.arg("nixpkgs").arg(query).output().await?;
 
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(SystemError::NixCommandFailed {
                 command: "nix search".to_string(),
-                stderr: stderr.to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
             }.into());
         }
 
@@ -91,22 +98,15 @@ impl PackageManager {
             .map_err(|e| NixBoostError::Serialization(e.to_string()))?;
 
         let mut results = Vec::new();
-
         if let Some(obj) = json.as_object() {
             for (key, val) in obj {
-                let name = key.strip_prefix(&legacy_prefix)
-                    .or_else(|| key.strip_prefix("legacyPackages.x86_64-linux."))
-                    .unwrap_or(key)
-                    .to_string();
-
+                let name = key.strip_prefix(&legacy_prefix).unwrap_or(key).to_string();
                 let version = val["version"].as_str().unwrap_or("unknown").to_string();
                 let description = val["description"].as_str().unwrap_or("").to_string();
-
                 results.push(Package::from_nixpkgs(name, version, description));
             }
         }
 
-        // Cache results
         if let Some(ref cache) = self.cache {
             if let Err(e) = cache.set(&cache_key, &results, TTL::SEARCH) {
                 warn!("Failed to cache search results: {}", e);
@@ -117,35 +117,36 @@ impl PackageManager {
         Ok(results)
     }
 
-    /// Install packages (batch operation)
+    /// Install package names or explicit Nix installables in one profile transaction.
+    ///
+    /// Bare names are interpreted as nixpkgs attributes. Flake references are
+    /// passed through unchanged.
     pub async fn install(&self, packages: &[String]) -> Result<()> {
-        if packages.is_empty() {
+        let installables: Vec<String> = packages.iter()
+            .map(|package| Self::to_installable(package))
+            .collect();
+        self.install_refs(&installables).await
+    }
+
+    /// Install already-resolved Nix installables without rewriting their source.
+    pub async fn install_refs(&self, installables: &[String]) -> Result<()> {
+        if installables.is_empty() {
             return Ok(());
         }
 
-        info!("Installing {} package(s)", packages.len());
+        info!("Installing {} installable(s)", installables.len());
+        let mut command = Command::new("nix");
+        command.args(["profile", "install"]);
+        apply_eval_options(&mut command);
+        let output = command.args(installables).output().await?;
 
-        let install_args: Vec<String> = packages.iter()
-            .map(|p| format!("nixpkgs#{}", p))
-            .collect();
-
-        let mut args = vec!["profile", "install"];
-        let refs: Vec<&str> = install_args.iter().map(|s| s.as_str()).collect();
-        args.extend(refs);
-
-        let status = Command::new("nix")
-            .args(&args)
-            .status()
-            .await?;
-
-        if !status.success() {
+        if !output.status.success() {
             return Err(PackageError::InstallFailed {
-                name: packages.join(", "),
-                reason: "nix profile install failed".to_string(),
+                name: installables.join(", "),
+                reason: String::from_utf8_lossy(&output.stderr).trim().to_string(),
             }.into());
         }
 
-        // Invalidate installed packages cache
         if let Some(ref cache) = self.cache {
             let _ = cache.disk.delete(&CacheKey::installed());
         }
@@ -153,30 +154,37 @@ impl PackageManager {
         Ok(())
     }
 
+    /// Convert a user-supplied package target into a Nix installable.
+    /// Explicit flake references and local paths remain untouched.
+    pub fn to_installable(target: &str) -> String {
+        let target = target.trim();
+        if target.contains('#')
+            || target.starts_with("github:")
+            || target.starts_with("git+")
+            || target.starts_with("path:")
+            || target.starts_with("flake:")
+            || target.starts_with('/')
+            || target.starts_with("./")
+            || target.starts_with("../")
+            || target.starts_with("https://")
+            || target.starts_with("http://")
+        {
+            target.to_string()
+        } else {
+            format!("nixpkgs#{}", target)
+        }
+    }
+
     /// Install a single package with detailed error reporting
     pub async fn install_single(&self, package: &str) -> Result<()> {
-        debug!("Installing package: {}", package);
-
-        let status = Command::new("nix")
-            .args(["profile", "install", &format!("nixpkgs#{}", package)])
-            .status()
-            .await?;
-
-        if !status.success() {
-            return Err(PackageError::InstallFailed {
-                name: package.to_string(),
-                reason: "nix profile install failed".to_string(),
-            }.into());
-        }
-
-        Ok(())
+        self.install(&[package.to_string()]).await
     }
 
     /// Install packages in parallel (for independent packages)
     pub async fn install_parallel(&self, packages: &[String], max_concurrent: usize) -> Vec<Result<()>> {
         info!("Installing {} packages in parallel (max {})", packages.len(), max_concurrent);
 
-        let chunks: Vec<_> = packages.chunks(max_concurrent).collect();
+        let chunks: Vec<_> = packages.chunks(max_concurrent.max(1)).collect();
         let mut all_results = Vec::new();
 
         for chunk in chunks {
@@ -281,27 +289,30 @@ impl PackageManager {
         join_all(futures).await
     }
 
-    /// Check if a package exists in nixpkgs
+    /// Check whether a package or flake installable can be evaluated.
     pub async fn package_exists(&self, package: &str) -> bool {
-        let output = Command::new("nix")
-            .args(["eval", "--raw", &format!("nixpkgs#{}.meta.name", package)])
-            .output()
-            .await;
+        let installable = Self::to_installable(package);
+        let expression = if installable.starts_with("nixpkgs#") {
+            format!("{}.meta.name", installable)
+        } else {
+            format!("{}.name", installable)
+        };
 
-        match output {
-            Ok(o) => o.status.success(),
-            Err(_) => false,
-        }
+        let mut command = Command::new("nix");
+        command.args(["eval"]);
+        apply_eval_options(&mut command);
+        let output = command.args(["--raw", &expression]).output().await;
+        matches!(output, Ok(result) if result.status.success())
     }
 
-    /// Get package info
+    /// Get package information for a nixpkgs package or explicit flake installable.
     pub async fn package_info(&self, package: &str) -> Result<Option<Package>> {
         debug!("Getting info for package: {}", package);
-
-        let output = Command::new("nix")
-            .args(["eval", "--json", &format!("nixpkgs#{}", package)])
-            .output()
-            .await?;
+        let installable = Self::to_installable(package);
+        let mut command = Command::new("nix");
+        command.args(["eval"]);
+        apply_eval_options(&mut command);
+        let output = command.args(["--json", &installable]).output().await?;
 
         if !output.status.success() {
             return Ok(None);
@@ -310,22 +321,40 @@ impl PackageManager {
         let json: Value = serde_json::from_slice(&output.stdout)
             .map_err(|e| NixBoostError::Serialization(e.to_string()))?;
 
-        let name = json["pname"].as_str().unwrap_or(package);
+        let name = json["pname"].as_str()
+            .or_else(|| json["name"].as_str())
+            .unwrap_or(package);
         let version = json["version"].as_str().unwrap_or("unknown");
         let description = json["meta"]["description"].as_str().unwrap_or("");
-
         let mut pkg = Package::from_nixpkgs(name, version, description);
-        
+
         if let Some(homepage) = json["meta"]["homepage"].as_str() {
             pkg.homepage = Some(homepage.to_string());
         }
         if let Some(license) = json["meta"]["license"]["spdxId"].as_str() {
             pkg.license = Some(license.to_string());
         }
-
         Ok(Some(pkg))
     }
 }
+
+/// Apply explicit Nix evaluation policy to a command.
+fn apply_eval_options(command: &mut Command) {
+    let allow_unfree = std::env::var("NIXBOOST_ALLOW_UNFREE").as_deref() == Ok("1")
+        || std::env::var("NIXPKGS_ALLOW_UNFREE").as_deref() == Ok("1");
+    let impure = std::env::var("NIXBOOST_IMPURE").as_deref() == Ok("1");
+
+    if allow_unfree {
+        command.env("NIXPKGS_ALLOW_UNFREE", "1");
+    }
+    // Nixpkgs reads NIXPKGS_ALLOW_UNFREE from the environment; flake evaluation
+    // must also be marked impure for that environment value to take effect.
+    if impure || allow_unfree {
+        command.arg("--impure");
+    }
+}
+
+/// Detect the system architecture using Nix}
 
 /// Detect the system architecture using Nix
 fn detect_system_arch() -> Result<String> {
@@ -348,6 +377,23 @@ fn detect_system_arch() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_flake_refs_are_preserved() {
+        assert_eq!(
+            PackageManager::to_installable("github:owner/repo#app"),
+            "github:owner/repo#app"
+        );
+        assert_eq!(
+            PackageManager::to_installable("git+https://example.com/repo?ref=main#app"),
+            "git+https://example.com/repo?ref=main#app"
+        );
+    }
+
+    #[test]
+    fn bare_package_names_use_nixpkgs() {
+        assert_eq!(PackageManager::to_installable("ripgrep"), "nixpkgs#ripgrep");
+    }
 
     #[test]
     fn test_detect_arch() {
