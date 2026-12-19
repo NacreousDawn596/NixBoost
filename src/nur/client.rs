@@ -261,8 +261,19 @@ impl NurClient {
 
         info!("Installing NUR package: {}", attr_path);
 
-        let status = std::process::Command::new("nix")
-            .args(["profile", "install", &format!("github:nix-community/NUR#{}", attr_path)])
+        let mut command = std::process::Command::new("nix");
+        command.args(["profile", "install"]);
+        let allow_unfree = std::env::var("NIXBOOST_ALLOW_UNFREE").as_deref() == Ok("1")
+            || std::env::var("NIXPKGS_ALLOW_UNFREE").as_deref() == Ok("1");
+        let impure = std::env::var("NIXBOOST_IMPURE").as_deref() == Ok("1");
+        if allow_unfree {
+            command.env("NIXPKGS_ALLOW_UNFREE", "1");
+        }
+        if impure || allow_unfree {
+            command.arg("--impure");
+        }
+        let status = command
+            .arg(&format!("github:nix-community/NUR#{}", attr_path))
             .status()?;
 
         if !status.success() {

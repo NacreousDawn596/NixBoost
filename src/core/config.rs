@@ -37,6 +37,8 @@ pub struct Config {
     pub cache: CacheConfig,
     /// Network settings
     pub network: NetworkConfig,
+    /// Nix evaluation and package policy
+    pub nix: NixConfig,
     /// UI preferences
     pub ui: UiConfig,
 }
@@ -48,6 +50,7 @@ impl Default for Config {
             search: SearchConfig::default(),
             cache: CacheConfig::default(),
             network: NetworkConfig::default(),
+            nix: NixConfig::default(),
             ui: UiConfig::default(),
         }
     }
@@ -176,6 +179,25 @@ impl Default for NetworkConfig {
             proxy: None,
             user_agent: format!("nixboost/{}", env!("CARGO_PKG_VERSION")),
             http2: true,
+        }
+    }
+}
+
+/// Nix-specific evaluation policy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NixConfig {
+    /// Permit packages marked unfree by nixpkgs.
+    pub allow_unfree: bool,
+    /// Enable impure evaluation for flakes and environment-dependent expressions.
+    pub impure: bool,
+}
+
+impl Default for NixConfig {
+    fn default() -> Self {
+        Self {
+            allow_unfree: false,
+            impure: false,
         }
     }
 }
@@ -315,6 +337,23 @@ impl Config {
         // NIXBOOST_NO_CACHE
         if std::env::var("NIXBOOST_NO_CACHE").is_ok() {
             self.cache.enabled = false;
+        }
+
+        // NIXBOOST_ALLOW_UNFREE / NIXPKGS_ALLOW_UNFREE / NIXBOOST_IMPURE.
+        // Accept explicit boolean values instead of treating "0" as enabled.
+        if let Ok(value) = std::env::var("NIXBOOST_ALLOW_UNFREE")
+            .or_else(|_| std::env::var("NIXPKGS_ALLOW_UNFREE"))
+        {
+            self.nix.allow_unfree = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
+        }
+        if let Ok(value) = std::env::var("NIXBOOST_IMPURE") {
+            self.nix.impure = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
         }
         
         // NIXBOOST_TIMEOUT

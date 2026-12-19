@@ -1,3 +1,17 @@
+## [Unreleased]
+
+### Added
+- GitHub repository search for Nix/NixOS projects and direct GitHub flake installation.
+- Nix convenience commands for temporary shells, running apps, development shells, flake output inspection, and diagnostics.
+- Explicit `--allow-unfree` and `--impure` command flags, plus persistent `[nix]` configuration.
+- Combined nixpkgs + NUR search via `--all-sources`.
+
+### Fixed
+- Preserve explicit Nix installables instead of rewriting every target as a nixpkgs attribute.
+- Forward meaningful Nix stderr on failed profile installs.
+- Honor impure/unfree evaluation settings in nixpkgs and NUR install flows.
+- Make the legacy `-i / --info` option functional.
+
 # Changelog
 
 ## [2.0.0] - 2025-12-24 - Major Improvement

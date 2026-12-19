@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: ["master", "main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # The legacy codebase is not globally rustfmt-clean yet. Keep the new
+      # standalone GitHub module formatted without blocking tests on old files.
+      - name: Check formatting for new modules
+        run: rustfmt --edition 2021 --check src/github/mod.rs src/github/client.rs
+      - name: Run tests
+        run: cargo test --locked
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked
