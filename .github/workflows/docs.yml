@@ -70,6 +70,7 @@ jobs:
         uses: actions/configure-pages@v5
         with:
           enablement: true
+          token: ${{ secrets.PAGES_TOKEN || github.token }}
 
       - name: Deploy to GitHub Pages
         id: deployment
