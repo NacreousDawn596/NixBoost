@@ -71,7 +71,7 @@ The formatting gate is scoped because older files in the repository have pre-exi
 
 The documentation workflow builds the MkDocs site with strict mode on pull requests. Changes merged to `master` are deployed to GitHub Pages.
 
-Before the first deployment, enable the Pages workflow source once in the repository settings: **Settings → Pages → Build and deployment → Source → GitHub Actions**. This is a GitHub repository setting, separate from the workflow file. See [GitHub's publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+Before the first deployment, either enable the Pages workflow source in the repository settings (**Settings → Pages → Build and deployment → Source → GitHub Actions**) or add a `PAGES_TOKEN` repository secret so the workflow can enable Pages itself. The token must belong to a repository administrator and be a personal access token with repository access and Pages write permission, or a GitHub App token with `administration:write` and `pages:write`. The workflow uses its `GITHUB_TOKEN` for deployment after Pages is enabled. See [GitHub's publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## Documentation development
 
